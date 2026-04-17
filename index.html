@@ -1427,17 +1427,11 @@
             });
         }
 
-        // ── Supporter list (localStorage) ──
-        const STORAGE_KEY = 'odjargal_supporters';
-
-        function loadSupporters() {
-            try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
-            catch { return []; }
-        }
-
-        function saveSupporters(list) {
-            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
-        }
+        // ── Supporter list (JSONBin — бүх хэрэглэгчдэд харагдана) ──
+        const BIN_ID  = '69e255bc36566621a8c40228';
+        const API_KEY = '$2a$10$gRjqiNQudeY06COnt4EFNu8.ZRKLwUv4f1AY4mF2TMWiWr2XrO60.';
+        const BIN_URL = `https://api.jsonbin.io/v3/b/${BIN_ID}`;
+        const HEADERS = { 'Content-Type': 'application/json', 'X-Master-Key': API_KEY };
 
         function timeAgo(ts) {
             const diff = (Date.now() - ts) / 1000;
@@ -1447,25 +1441,25 @@
             return Math.floor(diff/86400) + ' өдрийн өмнө';
         }
 
-        function renderSupporters() {
-            const list = loadSupporters();
+        function renderSupporters(list) {
             const container = document.getElementById('supporter-items');
             const noEl = document.getElementById('no-supporters');
-            if (!list.length) {
-                if (noEl) noEl.style.display = 'block';
+            const valid = (list || []).filter(s => s && s.ts);
+            if (!valid.length) {
+                container.innerHTML = '';
+                if (noEl) { noEl.style.display = 'block'; container.appendChild(noEl); }
                 return;
             }
             if (noEl) noEl.style.display = 'none';
-            container.innerHTML = list.slice().reverse().map(s => {
-                const initials = s.anon ? '?' : (s.name.trim().charAt(0).toUpperCase() || '?');
-                const displayName = s.anon ? 'Нууц дэмжигч' : (s.name.trim() || 'Нэргүй');
+            container.innerHTML = valid.slice().reverse().slice(0, 20).map(s => {
+                const initials = s.anon ? '🙈' : (s.name || '?').trim().charAt(0).toUpperCase();
+                const displayName = s.anon ? 'Нууц дэмжигч' : (s.name || 'Нэргүй');
                 const avatarClass = s.anon ? 'supporter-avatar anon' : 'supporter-avatar';
-                const avatarContent = s.anon ? '🙈' : initials;
                 return `<div class="supporter-item">
-                    <div class="${avatarClass}">${avatarContent}</div>
+                    <div class="${avatarClass}">${initials}</div>
                     <div class="supporter-info">
                         <div class="supporter-name">${displayName}</div>
-                        <div class="supporter-msg">${s.msg ? s.msg : '☕ дэмжлэг илгээлээ'}</div>
+                        <div class="supporter-msg">${s.msg || '☕ дэмжлэг илгээлээ'}</div>
                     </div>
                     <div class="supporter-right">
                         <div class="supporter-amount">${parseInt(s.amount).toLocaleString()}₮</div>
@@ -1475,34 +1469,74 @@
             }).join('');
         }
 
-        function confirmSupport() {
-            const name = document.getElementById('support-name').value.trim();
-            const msg  = document.getElementById('support-msg').value.trim();
-            const list = loadSupporters();
-            list.push({ name: isAnon ? '' : name, anon: isAnon, amount: selectedAmount, msg, ts: Date.now() });
-            saveSupporters(list);
-            renderSupporters();
-            closeQR();
-            // Reset form
-            document.getElementById('support-name').value = '';
-            document.getElementById('support-msg').value = '';
-            if (isAnon) toggleAnon();
-            // Show thank-you flash
-            const flash = document.createElement('div');
-            flash.textContent = '☕ Баярлалаа! Дэмжлэгт маш их талархаж байна.';
-            Object.assign(flash.style, {
-                position:'fixed', bottom:'30px', left:'50%', transform:'translateX(-50%)',
-                background:'linear-gradient(135deg,#6C63FF,#FF6584)', color:'#fff',
-                padding:'14px 28px', borderRadius:'12px', fontWeight:'700',
-                fontSize:'0.92rem', zIndex:'99999', boxShadow:'0 8px 30px rgba(0,0,0,0.4)',
-                animation:'none', transition:'opacity 0.5s'
-            });
-            document.body.appendChild(flash);
-            setTimeout(() => { flash.style.opacity = '0'; setTimeout(() => flash.remove(), 500); }, 3000);
+        async function loadSupporters() {
+            try {
+                const res = await fetch(BIN_URL + '/latest', { headers: { 'X-Master-Key': API_KEY } });
+                const data = await res.json();
+                const list = Array.isArray(data.record) ? data.record : [];
+                renderSupporters(list);
+            } catch { renderSupporters([]); }
         }
 
-        // Init
-        renderSupporters();
+        async function confirmSupport() {
+            const name = document.getElementById('support-name').value.trim();
+            const msg  = document.getElementById('support-msg').value.trim();
+
+            // Confirm btn loading state
+            const confirmBtn = document.querySelector('.qr-modal button:last-child');
+            const origText = confirmBtn.innerHTML;
+            confirmBtn.innerHTML = '⏳ Хадгалж байна...';
+            confirmBtn.disabled = true;
+
+            try {
+                // 1. Одоогийн жагсаалт татах
+                const res = await fetch(BIN_URL + '/latest', { headers: { 'X-Master-Key': API_KEY } });
+                const data = await res.json();
+                const list = Array.isArray(data.record) ? data.record : [];
+
+                // 2. Шинэ дэмжигч нэмэх
+                list.push({ name: isAnon ? '' : name, anon: isAnon, amount: selectedAmount, msg, ts: Date.now() });
+
+                // 3. JSONBin-д хадгалах
+                await fetch(BIN_URL, {
+                    method: 'PUT',
+                    headers: HEADERS,
+                    body: JSON.stringify(list)
+                });
+
+                renderSupporters(list);
+                closeQR();
+
+                // Form reset
+                document.getElementById('support-name').value = '';
+                document.getElementById('support-msg').value = '';
+                if (isAnon) toggleAnon();
+
+                // Thank-you flash
+                const flash = document.createElement('div');
+                flash.textContent = '☕ Баярлалаа! Дэмжлэгт маш их талархаж байна.';
+                Object.assign(flash.style, {
+                    position:'fixed', bottom:'30px', left:'50%', transform:'translateX(-50%)',
+                    background:'linear-gradient(135deg,#6C63FF,#FF6584)', color:'#fff',
+                    padding:'14px 28px', borderRadius:'12px', fontWeight:'700',
+                    fontSize:'0.92rem', zIndex:'99999', boxShadow:'0 8px 30px rgba(0,0,0,0.4)',
+                    transition:'opacity 0.5s', whiteSpace:'nowrap'
+                });
+                document.body.appendChild(flash);
+                setTimeout(() => { flash.style.opacity = '0'; setTimeout(() => flash.remove(), 500); }, 3000);
+
+            } catch {
+                alert('Алдаа гарлаа. Дахин оролдоно уу.');
+            } finally {
+                confirmBtn.innerHTML = origText;
+                confirmBtn.disabled = false;
+            }
+        }
+
+        // Init — хуудас ачаалахад дэмжигчдийг татах
+        loadSupporters();
+        // 30 секунд тутамд автоматаар шинэчлэх
+        setInterval(loadSupporters, 30000);
 
         // Fade-in on scroll
         const fadeEls = document.querySelectorAll('.fade-in');
